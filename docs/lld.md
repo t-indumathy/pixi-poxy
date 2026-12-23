@@ -194,7 +194,7 @@ Set-Cookie: session_id=sess-abc123; Path=/; HttpOnly; Secure; SameSite=Lax; Max-
 
 ## 6. Flows
 
-![Web Flow](flow.png)
+![Web Flow](web-flow.jpg)
 
 ### 6.1 Flow 1: Web Login
 
@@ -251,7 +251,7 @@ User sees 200ms pause once per 15 min, no login screen. On reload, JS wiped but 
 
 ### 6.4 Flow 4: Mobile / API Client
 
-![Mobile Flow](mobile_flow.png)
+![Mobile Flow](mobile_flow.jpg)
 
 ```text
 1. Mobile: POST /login -> LoginApp -> {accessToken: ML-DSA 5KB}
