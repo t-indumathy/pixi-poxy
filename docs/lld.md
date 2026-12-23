@@ -5,7 +5,7 @@
 **Status:** Approved for Implementation
 **Stack:** LoginApp (IdP), Istio 1.32, Envoy 1.40, RFC 9964, FIPS 204
 
-![Architecture](architecture.png)
+![Architecture](architecture.jpg)
 
 ## 1. Problem Statement
 
