@@ -1,0 +1,28 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: bff
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${APP_REDIS_PORT:6379}
+      lettuce:
+        pool:
+          max-active: 20
+          max-idle: 20
+          min-idle: 5
+
+bff:
+  loginapp-url: ${LOGINAPP_URL:http://loginapp:8081}
+  api-service-url: ${API_SERVICE_URL:http://api-service:8082}
+  cookie-secure: ${COOKIE_SECURE:false}
+  session-ttl-seconds: 28800
+  access-token-ttl-seconds: 900
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus

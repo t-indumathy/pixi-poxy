@@ -1,0 +1,163 @@
+# Option B Istio 1.32 Mesh Config:
+# - Web flow:    Browser (tiny cookie) -> IGW -> BFF (Caffeine->Redis swap to Bearer ML-DSA) -> api-service sidecar -> ext-authz (Nimbus) -> api-service
+# - Mobile flow: Mobile (Bearer ML-DSA) -> IGW -> api-service sidecar -> ext-authz (Nimbus) -> api-service
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: pixi-poxy-gateway
+  namespace: pixi-poxy
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - "*"
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: pixi-poxy-routes
+  namespace: pixi-poxy
+spec:
+  hosts:
+    - "*"
+  gateways:
+    - pixi-poxy-gateway
+  http:
+    # Direct LoginApp endpoints (Mobile login, JWKS, key rotation)
+    - match:
+        - uri:
+            exact: /login
+        - uri:
+            exact: /.well-known/jwks.json
+        - uri:
+            prefix: /admin/
+      route:
+        - destination:
+            host: loginapp
+            port:
+              number: 8081
+    # Live Nimbus ext-authz verification audit feed for the UI demo console
+    - match:
+        - uri:
+            exact: /ext-authz/audit
+      route:
+        - destination:
+            host: ext-authz
+            port:
+              number: 8083
+    # Mobile API calls -> straight to api-service (verified by ext-authz on api-service sidecar; never touches BFF)
+    - match:
+        - uri:
+            prefix: /api/mobile/
+      route:
+        - destination:
+            host: api-service
+            port:
+              number: 8082
+    # Web SPA, Web Auth (/web/*), and Web API (/api/web/*) -> BFF (cookie handler)
+    - match:
+        - uri:
+            prefix: /web/
+        - uri:
+            prefix: /api/web/
+        - uri:
+            exact: /
+        - uri:
+            exact: /index.html
+      route:
+        - destination:
+            host: bff
+            port:
+              number: 8080
+---
+# Sticky routing on session_id cookie so repeat web calls hit the same BFF Caffeine in-memory cache
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: bff
+  namespace: pixi-poxy
+spec:
+  host: bff
+  trafficPolicy:
+    loadBalancer:
+      consistentHash:
+        httpCookie:
+          name: bff_affinity
+          ttl: 0s
+---
+# STRICT mTLS across the pixi-poxy namespace
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default-strict-mtls
+  namespace: pixi-poxy
+spec:
+  mtls:
+    mode: STRICT
+---
+# Uniform JWS verification for BOTH web (/orders from BFF) and mobile (/api/mobile/* from IGW)
+# via dedicated ext-authz (Nimbus ML-DSA-65 verifier) on api-service's Istio sidecar
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: api-service-ext-authz-mldsa
+  namespace: pixi-poxy
+spec:
+  selector:
+    matchLabels:
+      app: api-service
+  action: CUSTOM
+  provider:
+    name: ext-authz-mldsa
+  rules:
+    - to:
+        - operation:
+            paths: ["/orders*", "/api/mobile/*"]
+---
+# api-service ONLY accepts traffic from BFF (web) or Istio Ingress Gateway (mobile) over STRICT mTLS
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: api-service-trust-bff-and-gateway
+  namespace: pixi-poxy
+spec:
+  selector:
+    matchLabels:
+      app: api-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/pixi-poxy/sa/bff"
+              - "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+---
+# Raise Envoy max_request_headers_kb to 60KB at Ingress Gateway for 5KB ML-DSA-65 Bearer headers
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: ingress-large-headers
+  namespace: istio-system
+spec:
+  workloadSelector:
+    labels:
+      app: istio-ingressgateway
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match:
+        context: GATEWAY
+        listener:
+          filterChain:
+            filter:
+              name: "envoy.filters.network.http_connection_manager"
+      patch:
+        operation: MERGE
+        value:
+          typed_config:
+            "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager"
+            max_request_headers_kb: 60

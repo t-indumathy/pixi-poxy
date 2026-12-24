@@ -1,0 +1,17 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: ext-authz
+
+extauthz:
+  loginapp-url: ${LOGINAPP_URL:http://loginapp:8081}
+  grpc-port: ${GRPC_PORT:9090}
+  jwks-cache-seconds: 300
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus

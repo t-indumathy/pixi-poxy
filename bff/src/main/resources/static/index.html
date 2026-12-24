@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Pixi-Poxy · ML-DSA-65 + BFF + Istio ext_authz Live Demo</title>
+  <style>
+    :root { --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0; --text: #0f172a; --muted: #64748b; --blue: #2563eb; --green: #16a34a; --red: #dc2626; --amber: #d97706; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 1120px; margin: 1.5rem auto; padding: 0 1rem 3rem; background: var(--bg); color: var(--text); }
+    h1 { font-size: 1.45rem; margin: 0 0 0.25rem; }
+    .sub { color: var(--muted); margin: 0 0 1.25rem; font-size: 0.92rem; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.2rem; margin-bottom: 1rem; }
+    .card h2 { font-size: 1.05rem; margin: 0 0 0.35rem; }
+    .hint { color: var(--muted); font-size: 0.83rem; margin: 0 0 0.7rem; }
+    .row { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; margin: 0.5rem 0; }
+    input { padding: 0.4rem 0.6rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.88rem; width: 115px; }
+    button { padding: 0.45rem 0.8rem; border: none; border-radius: 6px; background: var(--blue); color: #fff; cursor: pointer; font-size: 0.84rem; font-weight: 500; }
+    button.sec { background: #475569; }
+    button.ok { background: var(--green); }
+    button.warn { background: var(--amber); }
+    button.danger { background: var(--red); }
+    button:hover { opacity: 0.92; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 0.75rem; border-radius: 8px; overflow-x: auto; font-size: 0.79rem; max-height: 260px; margin: 0.5rem 0 0; }
+    .badge { display: inline-block; padding: 0.14rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: #dbeafe; color: #1e40af; }
+    .badge.allow { background: #dcfce7; color: #166534; }
+    .badge.deny { background: #fee2e2; color: #991b1b; }
+    .jws-box { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; word-break: break-all; background: #f1f5f9; border: 1px solid var(--border); padding: 0.6rem; border-radius: 6px; max-height: 120px; overflow-y: auto; }
+    .jws-hdr { color: #dc2626; font-weight: 600; }
+    .jws-pay { color: #7c3aed; font-weight: 600; }
+    .jws-sig { color: #0284c7; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-top: 0.5rem; }
+    th, td { text-align: left; padding: 0.42rem 0.5rem; border-bottom: 1px solid var(--border); }
+    th { background: #f8fafc; color: var(--muted); font-weight: 600; }
+    code { font-size: 0.8rem; background: #f1f5f9; padding: 0.1rem 0.3rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Pixi-Poxy · ML-DSA-65 (FIPS 204 / RFC 9964) Live Demo Console</h1>
+  <p class="sub">
+    <strong>Web flow:</strong> Browser (tiny HttpOnly cookie) → Istio → BFF (Caffeine → Redis swap to 5 KB ML-DSA JWT) → <strong>ext-authz (Nimbus)</strong> → API.<br/>
+    <strong>Mobile flow:</strong> Client (5 KB Bearer ML-DSA JWT) → Istio → <strong>ext-authz (Nimbus)</strong> → API (bypasses BFF).
+  </p>
+
+  <div class="grid">
+    <!-- PANEL 1: WEB FLOW -->
+    <div class="card">
+      <h2>1. Web Flow (Option B · BFF Cookie Swap)</h2>
+      <p class="hint">Zero JWT in browser JS or cookies. Cookies stay ~120 B (HttpOnly). Reload page (<code>Cmd+R</code>) for silent refresh.</p>
+      <div class="row">
+        <input id="webUser" value="alice" />
+        <input id="webPass" type="password" value="password" />
+        <button onclick="webLogin()">Login (ML-DSA-65)</button>
+        <button class="sec" onclick="webRefresh()">Silent Refresh</button>
+        <button class="danger" onclick="webLogout()">Logout</button>
+      </div>
+      <div class="row">
+        <button class="ok" onclick="webOrders()">GET /api/web/orders</button>
+        <button class="sec" onclick="webCreateOrder()">POST /api/web/orders</button>
+      </div>
+      <p style="font-size:0.82rem;margin:0.4rem 0;">
+        Status: <span id="webStatus" class="badge">signed out</span> ·
+        <code>document.cookie</code>: <span id="cookieInfo" class="badge">0 bytes (HttpOnly)</span>
+      </p>
+      <pre id="webOut">Click Login to create a server-side ML-DSA-65 session.</pre>
+    </div>
+
+    <!-- PANEL 2: MOBILE FLOW + JWS INSPECTOR + TAMPERING LAB -->
+    <div class="card">
+      <h2>2. Mobile Flow · ML-DSA-65 JWS Inspector &amp; Tampering Lab</h2>
+      <p class="hint">Bypasses BFF. Sends 5 KB <code>Authorization: Bearer</code> directly through Istio → <strong>ext-authz (Nimbus)</strong>.</p>
+      <div class="row">
+        <button onclick="mobileLogin('ML-DSA-65')">Mint ML-DSA-65 JWT</button>
+        <button class="sec" onclick="mobileLogin('PS256')">Mint PS256 JWT (Migration)</button>
+      </div>
+      <div class="row">
+        <button class="ok" onclick="callMobileValid()">Call API (Valid JWS)</button>
+        <button class="danger" onclick="callMobileTamperSig()">Tamper Signature (401)</button>
+        <button class="danger" onclick="callMobileTamperPayload()">Tamper Payload → admin (401)</button>
+        <button class="warn" onclick="callMobileFakeAlg()">Fake alg=HS256 (401)</button>
+        <button class="sec" onclick="callMobileMissing()">No Token (401)</button>
+      </div>
+      <div id="jwsMeta" style="font-size:0.8rem;color:#334155;margin:0.4rem 0;">No mobile JWS minted yet.</div>
+      <div id="jwsRaw" class="jws-box" style="display:none;"></div>
+      <pre id="mobileOut">Mint an ML-DSA-65 or PS256 token to inspect its JWS parts and test valid vs tampered verification.</pre>
+    </div>
+  </div>
+
+  <!-- PANEL 3: JWKS & KEY ROTATION -->
+  <div class="card">
+    <h2>3. Live JWKS (RFC 9964 AKP + RSA) &amp; Key Rotation (Flow 6)</h2>
+    <div class="row">
+      <button class="sec" onclick="fetchJwks()">Inspect /.well-known/jwks.json</button>
+      <button class="warn" onclick="rotateKey()">Rotate ML-DSA Key (POST /admin/rotate-key)</button>
+      <button class="ok" onclick="verifyPreviousToken()">Verify Old Token After Rotation</button>
+      <button onclick="mintAndVerifyNew()">Mint &amp; Verify New Rotated Token</button>
+    </div>
+    <pre id="jwksOut">Click "Inspect /.well-known/jwks.json" to verify kty=AKP (1,952 B pub, no priv) + kty=RSA.</pre>
+  </div>
+
+  <!-- PANEL 4: LIVE NIMBUS EXT-AUTHZ AUDIT FEED -->
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-top:0;">
+      <div>
+        <h2 style="margin:0;">4. Live Nimbus <code>ext-authz</code> Verification Proof Feed</h2>
+        <p class="hint" style="margin:0.2rem 0 0;">Direct from <code>ext-authz</code> (<code>GET /ext-authz/audit</code>) — proves BOTH valid &amp; tampered flows executed inside Nimbus <code>MLDSAVerifier</code> (JDK 25 JCA).</p>
+      </div>
+      <div class="row" style="margin:0;">
+        <button class="sec" onclick="refreshAudit()">Refresh Feed</button>
+        <button class="danger" onclick="clearAudit()">Clear</button>
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th><th>Outcome</th><th>Reason</th><th>Alg</th><th>KID</th><th>Sub</th><th>Verifier</th><th>Latency</th><th>Size</th><th>Path</th>
+        </tr>
+      </thead>
+      <tbody id="auditBody">
+        <tr><td colspan="10" style="color:#64748b;">No ext-authz decisions recorded yet.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    let mobileToken = null;
+    let previousToken = null;
+
+    function b64UrlDecode(str) {
+      str = str.replace(/-/g, '+').replace(/_/g, '/');
+      while (str.length % 4) str += '=';
+      return atob(str);
+    }
+
+    function b64UrlEncode(str) {
+      return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function show(id, title, data) {
+      document.getElementById(id).textContent =
+        `[${new Date().toLocaleTimeString()}] ${title}\n` + JSON.stringify(data, null, 2);
+    }
+
+    function setWebStatus(text) {
+      document.getElementById('webStatus').textContent = text;
+      document.getElementById('cookieInfo').textContent = `${document.cookie.length} bytes (HttpOnly)`;
+    }
+
+    function renderJwsInspector(token) {
+      const [h, p, s] = token.split('.');
+      const headerObj = JSON.parse(b64UrlDecode(h));
+      const payloadObj = JSON.parse(b64UrlDecode(p));
+      const sigBytes = Math.floor(s.length * 3 / 4);
+      document.getElementById('jwsMeta').innerHTML =
+        `<strong>Total JWS:</strong> ${token.length} chars · <strong>alg:</strong> <code>${headerObj.alg}</code> · ` +
+        `<strong>kid:</strong> <code>${headerObj.kid}</code> · <strong>Signature:</strong> ${s.length} b64url chars (~${sigBytes} bytes)`;
+      const box = document.getElementById('jwsRaw');
+      box.style.display = 'block';
+      box.innerHTML =
+        `<span class="jws-hdr">${h}</span>.<span class="jws-pay">${p}</span>.<span class="jws-sig">${s}</span>`;
+      return { header: headerObj, payload: payloadObj, signatureChars: s.length, totalBytes: token.length };
+    }
+
+    // --- PANEL 1: WEB FLOW ---
+    async function webLogin() {
+      const res = await fetch('/web/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ username: document.getElementById('webUser').value, password: document.getElementById('webPass').value })
+      });
+      const data = await res.json();
+      if (res.ok) setWebStatus(`${data.userId} (${data.alg}, ${data.serverSideTokenBytes} B server-side)`);
+      show('webOut', `POST /web/login (${res.status})`, data);
+    }
+
+    async function webRefresh() {
+      const res = await fetch('/web/refresh', { method: 'POST', credentials: 'include' });
+      const data = await res.json();
+      if (res.ok) setWebStatus(`refreshed ${data.userId} (${data.kid})`);
+      else setWebStatus('signed out');
+      show('webOut', `POST /web/refresh (${res.status})`, data);
+    }
+
+    async function webOrders() {
+      const t0 = performance.now();
+      const res = await fetch('/api/web/orders', { credentials: 'include' });
+      const ms = (performance.now() - t0).toFixed(1);
+      show('webOut', `GET /api/web/orders (${res.status} in ${ms} ms)`, await res.json());
+      refreshAudit();
+    }
+
+    async function webCreateOrder() {
+      const res = await fetch('/api/web/orders', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item: 'Quantum Widget', quantity: 1 })
+      });
+      show('webOut', `POST /api/web/orders (${res.status})`, await res.json());
+      refreshAudit();
+    }
+
+    async function webLogout() {
+      const res = await fetch('/web/logout', { method: 'POST', credentials: 'include' });
+      setWebStatus('signed out');
+      show('webOut', `POST /web/logout (${res.status})`, await res.json());
+    }
+
+    // --- PANEL 2: MOBILE + TAMPERING ---
+    async function mobileLogin(alg) {
+      const res = await fetch('/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'alice', password: 'password', clientType: 'mobile', alg })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        if (mobileToken) previousToken = mobileToken;
+        mobileToken = data.accessToken;
+        const decoded = renderJwsInspector(mobileToken);
+        show('mobileOut', `POST /login (${alg}, ${res.status})`, decoded);
+      } else {
+        show('mobileOut', `POST /login (${res.status})`, data);
+      }
+    }
+
+    async function callMobile(label, token) {
+      const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+      const t0 = performance.now();
+      const res = await fetch('/api/mobile/orders', { headers });
+      const ms = (performance.now() - t0).toFixed(1);
+      let body;
+      try { body = await res.json(); } catch { body = { raw: await res.text() }; }
+      show('mobileOut', `${label} -> HTTP ${res.status} (${ms} ms)`, {
+        httpStatus: res.status,
+        'x-verified-by': res.headers.get('x-verified-by'),
+        'www-authenticate': res.headers.get('www-authenticate'),
+        body
+      });
+      refreshAudit();
+    }
+
+    async function callMobileValid() {
+      if (!mobileToken) await mobileLogin('ML-DSA-65');
+      await callMobile('Valid ML-DSA-65 / PS256 JWS', mobileToken);
+    }
+
+    async function callMobileTamperSig() {
+      if (!mobileToken) await mobileLogin('ML-DSA-65');
+      const tampered = mobileToken.slice(0, -6) + 'ZZZZZZ';
+      await callMobile('TAMPERED SIGNATURE (flipped last 6 chars)', tampered);
+    }
+
+    async function callMobileTamperPayload() {
+      if (!mobileToken) await mobileLogin('ML-DSA-65');
+      const [h, p, s] = mobileToken.split('.');
+      const payload = JSON.parse(b64UrlDecode(p));
+      payload.roles = ['user', 'admin'];
+      const forgedPayload = b64UrlEncode(JSON.stringify(payload));
+      await callMobile('TAMPERED PAYLOAD (escalated roles -> admin without re-signing)', `${h}.${forgedPayload}.${s}`);
+    }
+
+    async function callMobileFakeAlg() {
+      const fakeHeader = b64UrlEncode(JSON.stringify({ typ: 'JWT', alg: 'HS256', kid: 'loginapp-ml-dsa-65-2026-12' }));
+      const fakePayload = b64UrlEncode(JSON.stringify({ iss: 'loginapp', sub: 'attacker', exp: Math.floor(Date.now() / 1000) + 900 }));
+      await callMobile('DISALLOWED ALG (HS256)', `${fakeHeader}.${fakePayload}.fakesig`);
+    }
+
+    async function callMobileMissing() {
+      await callMobile('MISSING BEARER TOKEN', null);
+    }
+
+    // --- PANEL 3: JWKS & ROTATION ---
+    async function fetchJwks() {
+      const res = await fetch('/.well-known/jwks.json');
+      const data = await res.json();
+      const summary = data.keys.map(k => ({
+        kty: k.kty, alg: k.alg, kid: k.kid, use: k.use,
+        pubChars: k.pub ? k.pub.length : undefined,
+        privExposed: 'priv' in k
+      }));
+      show('jwksOut', `GET /.well-known/jwks.json (${res.status}, ${data.keys.length} keys)`, summary);
+    }
+
+    async function rotateKey() {
+      if (!mobileToken) await mobileLogin('ML-DSA-65');
+      previousToken = mobileToken;
+      const res = await fetch('/admin/rotate-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      show('jwksOut', `POST /admin/rotate-key (${res.status})`, await res.json());
+    }
+
+    async function verifyPreviousToken() {
+      if (!previousToken) return show('jwksOut', 'No old token saved', { hint: 'Click Rotate ML-DSA Key first' });
+      await callMobile('OLD KID TOKEN AFTER ROTATION (overlap)', previousToken);
+    }
+
+    async function mintAndVerifyNew() {
+      await mobileLogin('ML-DSA-65');
+      await callMobile('NEW ROTATED KID TOKEN (live JWKS refresh)', mobileToken);
+    }
+
+    // --- PANEL 4: LIVE NIMBUS AUDIT FEED ---
+    async function refreshAudit() {
+      try {
+        const res = await fetch('/ext-authz/audit');
+        const data = await res.json();
+        const tbody = document.getElementById('auditBody');
+        if (!data.decisions || data.decisions.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="10" style="color:#64748b;">No ext-authz decisions recorded yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = data.decisions.map(d => {
+          const cls = d.outcome === 'ALLOW' ? 'allow' : 'deny';
+          const time = d.timestamp.slice(11, 19);
+          return `<tr>
+            <td>${time}</td>
+            <td><span class="badge ${cls}">${d.outcome}</span></td>
+            <td><code>${d.reason}</code></td>
+            <td>${d.alg}</td>
+            <td><code>${d.kid}</code></td>
+            <td>${d.sub}</td>
+            <td>${d.verifier}</td>
+            <td><strong>${d.verifyMicros} µs</strong></td>
+            <td>${d.tokenBytes} B</td>
+            <td><code>${d.path}</code></td>
+          </tr>`;
+        }).join('');
+      } catch (e) {}
+    }
+
+    async function clearAudit() {
+      await fetch('/ext-authz/audit', { method: 'DELETE' });
+      refreshAudit();
+    }
+
+    window.addEventListener('load', () => {
+      setWebStatus('checking...');
+      webRefresh();
+      refreshAudit();
+    });
+  </script>
+</body>
+</html>

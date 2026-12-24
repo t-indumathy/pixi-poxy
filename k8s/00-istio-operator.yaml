@@ -1,0 +1,13 @@
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  profile: default
+  meshConfig:
+    accessLogFile: /dev/stdout
+    extensionProviders:
+      - name: ext-authz-mldsa
+        envoyExtAuthzGrpc:
+          service: ext-authz.pixi-poxy.svc.cluster.local
+          port: 9090
+          timeout: 2s
+          failOpen: false

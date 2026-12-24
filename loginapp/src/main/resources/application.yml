@@ -1,0 +1,27 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: loginapp
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${APP_REDIS_PORT:6379}
+
+loginapp:
+  issuer: loginapp
+  audience: api
+  access-token-ttl-seconds: 900
+  session-ttl-seconds: 28800
+  vault:
+    enabled: ${VAULT_ENABLED:true}
+    addr: ${VAULT_ADDR:http://vault:8200}
+    token: ${VAULT_TOKEN:root-dev-token}
+    key-path: ${VAULT_KEY_PATH:secret/data/loginapp/ml-dsa/2026-12}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
